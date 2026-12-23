@@ -624,6 +624,11 @@ async function gInicio() {
   $("#main").innerHTML = `
     ${b.suspendido ? '<div class="card" style="border-color:var(--rojo)"><b>⛔ Bot pausado por falta de pago.</b> <span class="muted">Se reactiva solo cuando se registre el pago.</span></div>' : ""}
     ${!b.numero ? `<div class="card" style="border-color:var(--rojo)"><b>⚪ Falta conectar el WhatsApp.</b> <span class="muted">Ve a Configuración → Conectar WhatsApp.</span></div>` : ""}
+    ${b.plan_mxn ? `<div class="card" style="${b.estado_pago === "activo" ? "" : "border-color:var(--rojo)"}"><h2>Tu plan</h2>
+      <p>Asistente de WhatsApp · <b>${pesos(b.plan_mxn)} al mes</b> · ${ESTADO_PAGO[b.estado_pago] || esc(b.estado_pago)}${b.pagado_hasta && b.estado_pago === "activo" ? " · siguiente cobro " + new Date(b.pagado_hasta).toLocaleDateString("es-MX", { day: "numeric", month: "long" }) : ""}</p>
+      ${b.estado_pago === "activo" ? (b.tiene_stripe ? '<button class="btn claro" id="miPortal">Administrar mi pago (tarjeta y facturas)</button>' : "")
+        : '<button class="btn rojo" id="miPago">💳 Activar mi plan</button><p class="muted">Pago seguro con tarjeta a través de Stripe. Se cobra automáticamente cada mes y puedes cancelar cuando quieras.</p>'}
+    </div>` : ""}
     <div class="card"><h2>Hoy</h2><div class="grid">
       <div class="kpi" id="kHoy"><b>${r.hoy.mensajes}</b><span class="muted">Mensajes recibidos</span></div>
       <div class="kpi"><b>${r.hoy.nuevos}</b><span class="muted">Contactos nuevos</span></div>
@@ -666,6 +671,8 @@ async function gInicio() {
     x.disabled = true; await api2("pago_estado", { id: Number(x.dataset.pago), estado: x.dataset.e }); aviso("Listo"); gInicio();
   });
   document.querySelectorAll("[data-react]").forEach((x) => x.onclick = async () => { x.disabled = true; await api2("pausa", { wa_id: x.dataset.react, pausado: false }); aviso("Reactivado"); gInicio(); });
+  if ($("#miPago")) $("#miPago").onclick = async () => { $("#miPago").disabled = true; try { const j = await api2("stripe_link"); location.href = j.url; } catch (e) { $("#miPago").disabled = false; } };
+  if ($("#miPortal")) $("#miPortal").onclick = async () => { try { const j = await api2("stripe_portal"); location.href = j.url; } catch (e) {} };
   $("#kHoy").onclick = () => { tab = "gchats"; filtro = ""; periodo = "hoy"; armarNav(); pintar(); };
 }
 
@@ -783,6 +790,13 @@ async function gConfig() {
       <button class="btn claro" id="waNuevo">Conectar número nuevo</button></div>
       <p class="muted">"Ya usa WhatsApp Business": sigue usando su app normal y el asistente contesta por el mismo número (escaneará un código QR). "Número nuevo": un número que no tiene WhatsApp.</p>
     </div>
+    <div class="card"><h2>✨ Armar con IA</h2>
+      <p class="muted" style="margin-top:-4px">Pega lo que te mandó el negocio (menú, lista de precios, preguntas frecuentes, lo que te contó) y/o el enlace a su página. La IA llena la información, las instrucciones y el tono. Tú revisas y le das Guardar.</p>
+      <textarea id="iaTexto" placeholder="Pega aquí la información del negocio…" style="min-height:120px"></textarea>
+      <input id="iaUrl" ${inp} placeholder="Enlace a su página web (opcional)">
+      <div class="fila" style="margin-top:8px"><button class="btn rojo" id="iaArmar">✨ Armar con IA</button><span class="muted" id="iaEstado"></span></div>
+      <div id="iaFaltan"></div>
+    </div>
     <div class="card"><h2>Información del negocio</h2>
       ${adm ? campo("negocio", "Nombre del negocio") + campo("giro", "Giro") : `<p><b>${esc(b.negocio || b.nombre)}</b></p>`}
       ${campo("conocimiento", "Todo lo que el asistente debe saber (productos, precios, planes, ubicación, preguntas frecuentes…)", "Pega aquí la información. Entre más completa, mejor contesta.", 220)}
@@ -817,6 +831,24 @@ async function gConfig() {
       ${acc.accesos.map((x) => `<div class="item fila"><div style="flex:1">${esc(x.nombre)}</div><button class="btn claro" data-delacc="${x.id}">Quitar</button></div>`).join("") || '<p class="muted">Sin accesos.</p>'}
       <div class="fila" style="margin-top:8px"><input id="accNom" placeholder="Nombre" style="flex:1;border:1px solid var(--linea);border-radius:8px;padding:8px"><button class="btn" id="accCrear">Crear acceso</button></div>
       <div id="accOut" style="margin-top:8px"></div></div>` : ""}`;
+  $("#iaArmar").onclick = async () => {
+    const texto = $("#iaTexto").value.trim(), url = $("#iaUrl").value.trim();
+    if (texto.length < 20 && !url) return aviso("Pega la información o un enlace");
+    const hay = ["conocimiento", "instrucciones"].some((k) => (document.querySelector(`[data-k="${k}"]`)?.value || "").trim());
+    if (hay && !confirm("Esto reemplazará la información y las instrucciones que ya escribiste (no se guarda hasta que le des Guardar). ¿Continuar?")) return;
+    $("#iaArmar").disabled = true; $("#iaEstado").textContent = "Armando… (unos 20-40 segundos)";
+    try {
+      const r = await api2("armar_ia", { texto, url });
+      const p = r.propuesta;
+      for (const k of ["conocimiento", "instrucciones", "tono", "horario"]) { const el = document.querySelector(`[data-k="${k}"]`); if (el && p[k]) el.value = p[k]; }
+      const hc = document.querySelector('[data-h="citas"]'), hp = document.querySelector('[data-h="pagos"]');
+      if (hc) hc.checked = p.citas; if (hp) hp.checked = p.pagos;
+      $("#iaFaltan").innerHTML = p.faltantes.length ? `<div style="margin-top:10px;background:#fff7e0;border-radius:8px;padding:10px"><b>Conviene pedirle al negocio:</b><ul style="margin:6px 0 0;padding-left:18px">${p.faltantes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+      $("#iaEstado").textContent = "✅ Listo. Revisa abajo y dale Guardar.";
+      aviso("Configuración armada; revisa y guarda");
+    } catch (e) { $("#iaEstado").textContent = ""; }
+    $("#iaArmar").disabled = false;
+  };
   $("#waCoex").onclick = () => conectarWA(true);
   $("#waNuevo").onclick = () => conectarWA(false);
   $("#gGuardar").onclick = async () => {
@@ -842,7 +874,7 @@ async function gConfig() {
   if ($("#stPortal")) $("#stPortal").onclick = async () => { const j = await api2("stripe_portal"); mostrarLink("#stOut", j.url, "Aquí puedes actualizar tu tarjeta o administrar tu suscripción:"); };
   if ($("#accCrear")) $("#accCrear").onclick = async () => {
     const j = await api2("acceso_crear", { nombre: $("#accNom").value || "Cliente" });
-    mostrarLink("#accOut", "https://emploimx.github.io/panel/", "Tu panel del asistente de WhatsApp. Contraseña: " + j.clave + " —");
+    mostrarLink("#accOut", "https://emploimx.github.io/panel/", "¡Hola! Este es tu panel del asistente de WhatsApp. Ahí puedes activar tu plan, ver tus conversaciones, citas y pagos. Tu contraseña es: " + j.clave + " — Entra aquí:");
     $("#accOut").insertAdjacentHTML("afterbegin", `<p>Contraseña (solo se muestra una vez): <b style="font-size:18px">${esc(j.clave)}</b></p>`);
   };
   document.querySelectorAll("[data-delacc]").forEach((x) => x.onclick = async () => { if (!confirm("¿Quitarle el acceso?")) return; await api2("acceso_borrar", { id: Number(x.dataset.delacc) }); gConfig(); });
@@ -850,7 +882,7 @@ async function gConfig() {
 
 const qs = new URLSearchParams(location.search);
 if (qs.get("pago") === "ok") {
-  document.body.insertAdjacentHTML("afterbegin", '<div class="card" style="max-width:420px;margin:10vh auto 0;text-align:center"><h2 style="justify-content:center">✅ ¡Gracias!</h2><p>Tu suscripción quedó activa. Ya puedes cerrar esta página.</p></div>');
+  document.body.insertAdjacentHTML("afterbegin", '<div class="card" style="max-width:420px;margin:10vh auto 0;text-align:center"><h2 style="justify-content:center">✅ ¡Gracias!</h2><p>Tu suscripción quedó activa. ¡Gracias por tu confianza!</p><p><a class="btn rojo" style="text-decoration:none" href="./">Ir a mi panel</a></p></div>');
 } else if (clave) { $("#login").style.display = "block"; $("#loginErr").textContent = "Conectando…"; entrar(); } else $("#login").style.display = "block";
 </script>
 </body>
