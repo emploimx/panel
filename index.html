@@ -81,14 +81,7 @@
       <span class="logo">emploi</span><strong>Panel</strong>
       <select id="bot"></select>
     </div>
-    <nav>
-      <button data-tab="inicio" class="on">Inicio</button>
-      <button data-tab="reglas" data-admin>Reglas</button>
-      <button data-tab="chats">Chats</button>
-      <button data-tab="reporte" data-admin>Reporte</button>
-      <button data-tab="campanas" data-admin>Campañas</button>
-      <button data-tab="ajustes" data-admin>Ajustes</button>
-    </nav>
+    <nav id="nav"></nav>
   </header>
   <main id="main"></main>
 </div>
@@ -96,6 +89,7 @@
 
 <script>
 const API = "https://jhfqtoaeimpxpglxrqod.supabase.co/functions/v1/whatsapp-webhook?panel=1";
+const API2 = "https://jhfqtoaeimpxpglxrqod.supabase.co/functions/v1/bot-clientes?panel=1";
 let clave = "";
 try { clave = localStorage.getItem("panelClave") || ""; } catch (e) {}
 let yo = { rol: "admin" };
@@ -140,15 +134,47 @@ function salir(msg) {
   $("#loginErr").textContent = msg || "";
 }
 
+async function api2(accion, datos = {}) {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 30000);
+  let r;
+  try { r = await fetch(API2, { method: "POST", headers: { "content-type": "application/json", "x-panel-key": clave }, body: JSON.stringify({ accion, bot_id: bot, ...datos }), signal: ctl.signal }); }
+  catch (e) { aviso("⚠️ El servidor no respondió, intenta de nuevo"); throw e; }
+  finally { clearTimeout(to); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { salir(j.error); throw new Error(j.error); }
+  if (j.error) { aviso("⚠️ " + j.error); throw new Error(j.error); }
+  if (!r.ok) { aviso("⚠️ No se pudo conectar, intenta de nuevo"); throw new Error("http " + r.status); }
+  return j;
+}
+const esGen = () => ((bots.find((x) => x.id === bot) || {}).tipo || "emploi") !== "emploi";
+const TABS_EMPLOI = [["inicio", "Inicio"], ["reglas", "Reglas", 1], ["chats", "Chats"], ["reporte", "Reporte", 1], ["campanas", "Campañas", 1], ["ajustes", "Ajustes", 1]];
+const TABS_GEN = [["ginicio", "Inicio"], ["gchats", "Chats"], ["gconfig", "Configuración"], ["greglas", "Reglas"]];
+function armarNav() {
+  let tabs = (esGen() ? TABS_GEN : TABS_EMPLOI).filter((t) => !t[2] || yo.rol === "admin");
+  if (yo.rol === "admin") tabs = [...tabs, ["clientes", "👥 Clientes"]];
+  if (!tabs.some((t) => t[0] === tab)) tab = tabs[0][0];
+  $("#nav").innerHTML = tabs.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${n}</button>`).join("");
+  document.querySelectorAll("#nav button").forEach((b) => b.onclick = () => {
+    tab = b.dataset.tab; if (tab === "chats" || tab === "gchats") { filtro = ""; periodo = "hoy"; } if (tab === "reporte") periodo = "7d";
+    document.querySelectorAll("#nav button").forEach((x) => x.classList.toggle("on", x === b)); pintar();
+  });
+}
+function llenarBots() {
+  $("#bot").innerHTML = bots.map((b) => `<option value="${esc(b.id)}">${esc(b.negocio || b.nombre)}${b.suspendido ? " (pausado)" : ""}</option>`).join("");
+  if (!bots.some((b) => b.id === bot)) bot = (bots[0] || {}).id || "emploi";
+  $("#bot").value = bot;
+}
+
 async function entrar() {
   try {
-    const j = await api("bots");
+    let j;
+    try { j = await api2("yo"); } catch (e) { if (String(e.message).includes("Contraseña")) throw e; j = await api("bots"); }
     bots = j.bots; yo = j.yo || yo;
-    document.querySelectorAll("[data-admin]").forEach((x) => x.style.display = yo.rol === "admin" ? "" : "none");
     try { localStorage.setItem("panelClave", clave); } catch (e) {}
     $("#login").style.display = "none"; $("#app").style.display = "block";
-    $("#bot").innerHTML = bots.map((b) => `<option value="${esc(b.id)}">${esc(b.nombre)}</option>`).join("");
-    $("#bot").value = bot;
+    llenarBots();
+    armarNav();
     pintar();
   } catch (e) {
     if ($("#app").style.display !== "block") {
@@ -161,14 +187,15 @@ async function entrar() {
 
 $("#entrar").onclick = () => { clave = $("#clave").value.trim(); entrar(); };
 $("#clave").onkeydown = (e) => { if (e.key === "Enter") $("#entrar").click(); };
-$("#bot").onchange = (e) => { bot = e.target.value; pintar(); };
-document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
-  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
-  tab = b.dataset.tab; if (tab === "chats") { filtro = ""; periodo = "hoy"; } if (tab === "reporte") periodo = "7d"; pintar();
-});
+$("#bot").onchange = (e) => { bot = e.target.value; if (tab !== "clientes") tab = esGen() ? "ginicio" : "inicio"; armarNav(); pintar(); };
 
 function pintar() {
   $("#main").innerHTML = '<p class="muted">Cargando…</p>';
+  if (tab === "clientes") return clientes();
+  if (tab === "ginicio") return gInicio();
+  if (tab === "gchats") return gChats();
+  if (tab === "gconfig") return gConfig();
+  if (tab === "greglas") return gReglas();
   if (tab === "inicio") return inicio();
   if (tab === "reglas") return reglas();
   if (tab === "reporte") return reporte();
@@ -543,7 +570,288 @@ async function chat(wa, c) {
   window.scrollTo(0, document.body.scrollHeight);
 }
 
-if (clave) { $("#login").style.display = "block"; $("#loginErr").textContent = "Conectando…"; entrar(); } else $("#login").style.display = "block";
+// ================================================================ Bots de clientes
+const inp = 'style="width:100%;border:1px solid var(--linea);border-radius:8px;padding:9px;margin-top:4px"';
+const ESTADO_PAGO = { sin_cobro: "Sin cobro", link_enviado: "⏳ Link enviado", activo: "✅ Al corriente", pago_fallido: "⚠️ Pago fallido", vencido: "⛔ Vencido (pausado)", cancelado: "❌ Canceló" };
+
+// ---------- Clientes (solo administrador)
+async function clientes() {
+  const r = await api2("clientes");
+  const tot = r.clientes.reduce((a, c) => a + (Number(c.plan_mxn) || 0) * (c.estado_pago === "activo" ? 1 : 0), 0);
+  const ia = r.clientes.reduce((a, c) => a + (c.uso?.costo_mxn || 0), 0);
+  $("#main").innerHTML = `
+    <div class="card"><h2>Resumen</h2><div class="grid">
+      <div class="kpi"><b>${r.clientes.length}</b><span class="muted">Clientes</span></div>
+      <div class="kpi"><b>${pesos(tot)}</b><span class="muted">Cobro mensual activo</span></div>
+      <div class="kpi"><b>${pesos(Math.round(ia))}</b><span class="muted">Costo IA este mes (aprox.)</span></div>
+    </div></div>
+    <div class="card"><h2>Nuevo cliente</h2>
+      <label class="muted">Nombre del negocio<input id="ncNeg" ${inp} placeholder="Ej.: Edén Memoriales – Julieta"></label>
+      <label class="muted">Giro<input id="ncGiro" ${inp} placeholder="Ej.: previsión funeraria"></label>
+      <div class="fila" style="margin-top:6px">
+        <label class="muted" style="flex:1;min-width:140px">Contacto<input id="ncCon" ${inp} placeholder="Nombre"></label>
+        <label class="muted" style="flex:1;min-width:140px">Su WhatsApp<input id="ncWa" ${inp} inputmode="tel" placeholder="10 dígitos"></label>
+      </div>
+      <div class="fila" style="margin-top:6px">
+        <label class="muted" style="flex:1;min-width:140px">Correo<input id="ncMail" ${inp} type="email" placeholder="para su recibo de Stripe"></label>
+        <label class="muted" style="width:140px">Mensualidad $<input id="ncPlan" ${inp} type="number" min="0" placeholder="MXN"></label>
+      </div>
+      <button class="btn rojo" id="ncCrear" style="margin-top:10px">Crear cliente</button>
+    </div>
+    <div class="card"><h2>Tus clientes <span class="cnt">${r.clientes.length}</span></h2>
+      ${r.clientes.length ? r.clientes.map((c) => `<div class="item" data-cli="${esc(c.id)}" style="cursor:pointer">
+        <div class="fila"><b style="flex:1">${esc(c.negocio || c.nombre)}</b><span class="etq">${ESTADO_PAGO[c.estado_pago] || esc(c.estado_pago)}</span></div>
+        <div class="muted">${c.numero ? "📲 " + esc(c.numero) : "⚪ WhatsApp sin conectar"} · ${c.plan_mxn ? pesos(c.plan_mxn) + "/mes" : "sin mensualidad"} · ${c.activo && !c.suspendido ? "🟢 encendido" : "🔴 apagado"}</div>
+        <div class="muted">${c.mensajes_mes} mensajes este mes · ${c.contactos} contactos · IA ≈ ${pesos(c.uso?.costo_mxn || 0)}</div></div>`).join("") : '<p class="muted">Aún no tienes clientes. Crea el primero arriba.</p>'}
+    </div>`;
+  document.querySelectorAll("[data-cli]").forEach((x) => x.onclick = () => irBot(x.dataset.cli, "gconfig"));
+  $("#ncCrear").onclick = async () => {
+    const negocio = $("#ncNeg").value.trim(); if (!negocio) return aviso("Escribe el nombre del negocio");
+    $("#ncCrear").disabled = true;
+    try {
+      const j = await api2("cliente_crear", { datos: { negocio, nombre: negocio, giro: $("#ncGiro").value, contacto_nombre: $("#ncCon").value,
+        contacto_wa: $("#ncWa").value, asesor_wa: $("#ncWa").value, contacto_email: $("#ncMail").value, plan_mxn: $("#ncPlan").value } });
+      const y = await api2("yo"); bots = y.bots; aviso("Cliente creado"); irBot(j.id, "gconfig");
+    } catch (e) { $("#ncCrear").disabled = false; }
+  };
+}
+function irBot(id, t) { bot = id; tab = t; llenarBots(); armarNav(); pintar(); }
+
+// ---------- Inicio (bot de cliente)
+async function gInicio() {
+  const r = await api2("resumen");
+  const b = r.bot || {};
+  $("#main").innerHTML = `
+    ${b.suspendido ? '<div class="card" style="border-color:var(--rojo)"><b>⛔ Bot pausado por falta de pago.</b> <span class="muted">Se reactiva solo cuando se registre el pago.</span></div>' : ""}
+    ${!b.numero ? `<div class="card" style="border-color:var(--rojo)"><b>⚪ Falta conectar el WhatsApp.</b> <span class="muted">Ve a Configuración → Conectar WhatsApp.</span></div>` : ""}
+    <div class="card"><h2>Hoy</h2><div class="grid">
+      <div class="kpi" id="kHoy"><b>${r.hoy.mensajes}</b><span class="muted">Mensajes recibidos</span></div>
+      <div class="kpi"><b>${r.hoy.nuevos}</b><span class="muted">Contactos nuevos</span></div>
+      <div class="kpi"><b>${r.citas.length}</b><span class="muted">Citas por confirmar</span></div>
+      <div class="kpi"><b>${r.pagos.length}</b><span class="muted">Pagos por validar</span></div>
+    </div></div>
+    <div class="card switch">
+      <div><h2 style="margin:0">Asistente ${esc(b.nombre)}</h2>
+      <span class="muted">${b.numero ? "📲 " + esc(b.numero) + " · " : ""}${b.activo ? "Encendido: está contestando" : "Apagado: no contesta (los mensajes se guardan)"}</span></div>
+      <button class="tog ${b.activo ? "on" : ""}" id="tog" aria-label="Encender o apagar"></button>
+    </div>
+    <div class="card"><h2>Citas por confirmar <span class="cnt">${r.citas.length}</span></h2>
+      <p class="muted" style="margin-top:-4px">El asistente le dijo a la persona que en breve le confirman. Confírmale tú por WhatsApp y márcala aquí.</p>
+      ${r.citas.length ? r.citas.map((c) => `<div class="item"><div><b>${esc(c.nombre || "Sin nombre")}</b> · ${esc(c.fecha_hora || "")}</div>
+        <div class="muted"><a href="https://wa.me/${esc(c.wa_id)}" target="_blank">${tel(c.wa_id)}</a>${c.motivo ? " · " + esc(c.motivo) : ""} · ${fecha(c.created_at)}</div>
+        <div class="fila" style="margin-top:8px"><button class="btn verde" data-cita="${c.id}" data-e="confirmada">✅ Confirmada</button>
+        <button class="btn claro" data-cita="${c.id}" data-e="cancelada">Cancelar</button></div></div>`).join("") : '<p class="muted">Ninguna.</p>'}
+    </div>
+    <div class="card"><h2>Pagos por validar <span class="cnt">${r.pagos.length}</span></h2>
+      <p class="muted" style="margin-top:-4px"><b>Validar</b>: le confirma a la persona que su pago está bien. <b>No válido</b>: lo quita sin avisarle (escríbele tú).</p>
+      ${r.pagos.length ? r.pagos.map((p) => `<div class="item"><div><b>${p.monto != null ? pesos(p.monto) : "Monto ?"}</b>${p.concepto ? " · " + esc(p.concepto) : ""}</div>
+        <div class="muted"><a href="https://wa.me/${esc(p.wa_id)}" target="_blank">${tel(p.wa_id)}</a> · ${fecha(p.created_at)}${p.notas ? " · " + esc(p.notas) : ""}</div>
+        <div class="fila" style="margin-top:8px"><button class="btn verde" data-pago="${p.id}" data-e="validado">✅ Validar</button>
+        <button class="btn claro" data-pago="${p.id}" data-e="no_valido">❌ No válido</button></div></div>`).join("") : '<p class="muted">Ninguno.</p>'}
+    </div>
+    <div class="card"><h2>Chats en pausa <span class="cnt">${r.pausados.length}</span></h2>
+      <p class="muted" style="margin-top:-4px">Aquí el asistente no contesta (los atiende una persona). Se reactivan solos a las 24 h.</p>
+      ${r.pausados.length ? r.pausados.map((c) => `<div class="item fila"><div style="flex:1"><div>${esc(c.name || "Sin nombre")}</div>
+        <div class="muted"><a href="https://wa.me/${esc(c.wa_id)}" target="_blank">${tel(c.wa_id)}</a> · desde ${fecha(c.paused_at)}</div></div>
+        <button class="btn" data-react="${esc(c.wa_id)}">Reactivar</button></div>`).join("") : '<p class="muted">Ninguno.</p>'}
+    </div>`;
+  $("#tog").onclick = async () => {
+    const nuevo = !b.activo;
+    if (!nuevo && !confirm("¿Apagar el asistente? Dejará de contestar hasta que lo vuelvas a encender.")) return;
+    await api2("toggle", { activo: nuevo }); aviso(nuevo ? "Encendido" : "Apagado"); gInicio();
+  };
+  document.querySelectorAll("[data-cita]").forEach((x) => x.onclick = async () => { x.disabled = true; await api2("cita_estado", { id: Number(x.dataset.cita), estado: x.dataset.e }); aviso("Listo"); gInicio(); });
+  document.querySelectorAll("[data-pago]").forEach((x) => x.onclick = async () => {
+    if (x.dataset.e === "validado" && !confirm("¿Validar el pago? Se le avisa a la persona.")) return;
+    x.disabled = true; await api2("pago_estado", { id: Number(x.dataset.pago), estado: x.dataset.e }); aviso("Listo"); gInicio();
+  });
+  document.querySelectorAll("[data-react]").forEach((x) => x.onclick = async () => { x.disabled = true; await api2("pausa", { wa_id: x.dataset.react, pausado: false }); aviso("Reactivado"); gInicio(); });
+  $("#kHoy").onclick = () => { tab = "gchats"; filtro = ""; periodo = "hoy"; armarNav(); pintar(); };
+}
+
+// ---------- Chats (bot de cliente)
+async function gChats(q) {
+  const [d, h] = rango();
+  const r = await api2("chats", q ? { q } : { desde: new Date(d).toISOString(), hasta: new Date(h).toISOString(), ...(filtro ? { etapa: filtro } : {}) });
+  const total = Object.values(r.conteo || {}).reduce((a, b) => a + b, 0);
+  const P = [["hoy", "Hoy"], ["ayer", "Ayer"], ["7d", "7 días"], ["30d", "30 días"]];
+  $("#main").innerHTML = `<div class="fila" style="margin-bottom:10px">
+      <input id="q" value="${esc(q || "")}" placeholder="Buscar por nombre o número" style="flex:1;border:1px solid var(--linea);border-radius:8px;padding:9px 10px">
+      <button class="btn" id="buscar">Buscar</button></div>
+    <div class="periodo">${P.map(([k, n]) => `<button class="chip ${!q && periodo === k ? "on" : ""}" data-p="${k}">${n}</button>`).join("")}
+      <input type="date" id="fecha" value="${periodo === "fecha" ? fechaSel : ""}" aria-label="Elegir fecha"></div>
+    <div class="chips"><button class="chip ${filtro ? "" : "on"}" data-f="">Todos (${total})</button>
+      ${ETAPAS.map(([k, n]) => `<button class="chip ${filtro === k ? "on" : ""}" data-f="${k}">${n} (${(r.conteo || {})[k] || 0})</button>`).join("")}</div>
+    <div class="card lista-chat"><h2>${q ? 'Resultados para "' + esc(q) + '"' : filtro ? etq(filtro) : "Conversaciones"}</h2>
+    ${r.chats.length ? r.chats.map((c) => `<div class="item fila" data-wa="${esc(c.wa_id)}">
+      <div style="flex:1"><div>${esc(c.name || "Sin nombre")} ${c.bot_paused ? '<span class="tag">en pausa</span>' : ""}</div>
+      <div class="muted">${tel(c.wa_id)} · ${fecha(c.last_message_at)}</div></div><span class="etq">${etq(c.etapa)}</span><span>›</span></div>`).join("") : '<p class="muted">No hay conversaciones.</p>'}</div>`;
+  document.querySelectorAll("[data-f]").forEach((x) => x.onclick = () => { filtro = x.dataset.f; gChats(); });
+  document.querySelectorAll("[data-p]").forEach((x) => x.onclick = () => { periodo = x.dataset.p; gChats(); });
+  $("#fecha").onchange = (e) => { if (e.target.value) { fechaSel = e.target.value; periodo = "fecha"; gChats(); } };
+  const buscar = () => { const t = $("#q").value.trim(); gChats(t || undefined); };
+  $("#buscar").onclick = buscar; $("#q").onkeydown = (e) => { if (e.key === "Enter") buscar(); };
+  document.querySelectorAll("[data-wa]").forEach((x) => x.onclick = () => gChat(x.dataset.wa));
+}
+async function gChat(wa) {
+  $("#main").innerHTML = '<p class="muted">Cargando…</p>';
+  const r = await api2("chat", { wa_id: wa });
+  const c = r.contacto || {};
+  $("#main").innerHTML = `<div class="card">
+      <div class="fila" style="margin-bottom:10px"><button class="btn claro" id="volver">‹ Volver</button>
+        <div style="flex:1"><strong>${esc(c.name || "Sin nombre")}</strong><div class="muted">${tel(wa)}</div></div>
+        <a class="btn claro" style="text-decoration:none" href="https://wa.me/${esc(wa)}" target="_blank">WhatsApp</a></div>
+      <div class="fila" style="margin-bottom:12px">
+        <select class="et" id="etapa">${ETAPAS.map(([k, n]) => `<option value="${k}" ${c.etapa === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <button class="btn ${c.bot_paused ? "" : "claro"}" id="pausa">${c.bot_paused ? "Reactivar asistente aquí" : "Pausar asistente aquí"}</button></div>
+      <div class="chat">${r.mensajes.map((m) => `<div class="msg ${m.direction === "in" ? "in" : "out"}">${esc(m.body || "[" + (m.type || "mensaje") + "]")}<small>${fecha(m.created_at)}</small></div>`).join("")}</div>
+      <div style="margin-top:12px"><textarea id="resp" placeholder="Escribe tu respuesta…"></textarea>
+        <div class="fila" style="margin-top:6px"><button class="btn rojo" id="enviar">Enviar por WhatsApp</button>
+        <span class="muted">Al contestar tú, el asistente se pausa aquí 24 h.</span></div></div>
+      <div style="margin-top:14px"><b>Notas internas</b> <span class="muted">(la persona no las ve)</span>
+        <textarea id="notas">${esc(c.notas || "")}</textarea><button class="btn claro" id="gnotas" style="margin-top:6px">Guardar nota</button></div>
+      ${c.anuncio_titulo ? `<p class="muted">Llegó por el anuncio: <b>${esc(c.anuncio_titulo)}</b></p>` : ""}
+    </div>`;
+  $("#volver").onclick = () => gChats();
+  $("#gnotas").onclick = async () => { await api2("nota", { wa_id: wa, notas: $("#notas").value }); aviso("Nota guardada"); };
+  $("#enviar").onclick = async () => {
+    const t = $("#resp").value.trim(); if (!t) return;
+    $("#enviar").disabled = true;
+    try { await api2("enviar", { wa_id: wa, texto: t }); aviso("Enviado"); gChat(wa); } catch (e) { $("#enviar").disabled = false; }
+  };
+  $("#etapa").onchange = async (e) => { await api2("etapa", { wa_id: wa, etapa: e.target.value }); aviso("Etapa: " + etq(e.target.value)); };
+  $("#pausa").onclick = async () => { await api2("pausa", { wa_id: wa, pausado: !c.bot_paused }); gChat(wa); };
+  window.scrollTo(0, document.body.scrollHeight);
+}
+
+// ---------- Reglas (bot de cliente)
+async function gReglas() {
+  const r = await api2("reglas");
+  $("#main").innerHTML = `<div class="card"><h2>Nueva regla</h2>
+      <p class="muted" style="margin-top:-4px">Escríbela como se la dirías a un vendedor. Se aplica desde el siguiente mensaje. También se pueden agregar desde el WhatsApp del encargado con #regla.</p>
+      <textarea id="nueva" placeholder="Ej.: Si preguntan por precios de planes a 24 meses, pásalo con una persona."></textarea>
+      <div style="margin-top:8px"><button class="btn rojo" id="agregar">Guardar regla</button></div></div>
+    <div class="card"><h2>Reglas activas <span class="cnt">${r.reglas.length}</span></h2>
+      ${r.reglas.length ? r.reglas.map((g, i) => `<div class="item"><div class="regla-txt"><strong>${i + 1}.</strong> ${esc(g.texto)}</div>
+        <button class="btn claro" data-del="${g.id}" style="margin-top:8px">Borrar</button></div>`).join("") : '<p class="muted">Todavía no hay reglas.</p>'}</div>`;
+  $("#agregar").onclick = async () => { const t = $("#nueva").value.trim(); if (!t) return; await api2("regla_agregar", { texto: t }); aviso("Regla guardada"); gReglas(); };
+  document.querySelectorAll("[data-del]").forEach((x) => x.onclick = async () => { if (!confirm("¿Borrar esta regla?")) return; await api2("regla_borrar", { id: Number(x.dataset.del) }); gReglas(); });
+}
+
+// ---------- Configuración (bot de cliente)
+let ES = null, esInfo = {};
+window.addEventListener("message", (ev) => {
+  try { if (!/(^|\.)facebook\.com$/.test(new URL(ev.origin).hostname)) return; const d = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; if (d && d.type === "WA_EMBEDDED_SIGNUP") esInfo = d; } catch (e) {}
+});
+function cargarFB(appId) {
+  return new Promise((res) => {
+    if (window.FB) return res();
+    window.fbAsyncInit = () => { FB.init({ appId, autoLogAppEvents: true, xfbml: false, version: "v25.0" }); res(); };
+    const s = document.createElement("script"); s.src = "https://connect.facebook.net/es_LA/sdk.js"; s.async = true; s.crossOrigin = "anonymous"; document.body.appendChild(s);
+  });
+}
+function conectarWA(coex) {
+  if (!window.FB || !ES) return aviso("Cargando Meta… intenta en un segundo");
+  esInfo = {};
+  FB.login((resp) => {
+    const code = resp && resp.authResponse && resp.authResponse.code;
+    if (!code) return aviso("No se completó la conexión");
+    aviso("Conectando…");
+    setTimeout(async () => {
+      const d = esInfo.data || {};
+      if (!d.waba_id || !d.phone_number_id) return aviso("Meta no devolvió el número. Intenta de nuevo.");
+      try {
+        const r = await api2("conectar_whatsapp", { code, waba_id: d.waba_id, phone_number_id: d.phone_number_id, modo: esInfo.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" || coex ? "coexistencia" : "nuevo" });
+        aviso("✅ WhatsApp conectado " + (r.numero || "")); const y = await api2("yo"); bots = y.bots; llenarBots(); gConfig();
+      } catch (e) {}
+    }, 1500);
+  }, { config_id: ES.config_id, response_type: "code", override_default_response_type: true,
+    extras: { setup: {}, sessionInfoVersion: "3", ...(coex ? { featureType: "whatsapp_business_app_onboarding" } : {}) } });
+}
+async function gConfig() {
+  const adm = yo.rol === "admin";
+  const [r, acc] = await Promise.all([api2("cliente"), adm ? api2("accesos") : Promise.resolve({ accesos: [] })]);
+  const b = r.bot, h = b.herramientas || {};
+  api2("es_config").then((c) => { ES = c; return cargarFB(c.app_id); }).catch(() => {});
+  const campo = (k, n, ph, area) => area
+    ? `<label class="muted" style="display:block;margin-top:8px">${n}<textarea data-k="${k}" placeholder="${esc(ph || "")}" style="min-height:${area}px;margin-top:4px">${esc(b[k] || "")}</textarea></label>`
+    : `<label class="muted" style="display:block;margin-top:8px">${n}<input data-k="${k}" ${inp} value="${esc(b[k] ?? "")}" placeholder="${esc(ph || "")}"></label>`;
+  $("#main").innerHTML = `
+    <div class="card"><h2>WhatsApp</h2>
+      ${b.conectado ? `<p>✅ Conectado: <b>${esc(b.numero || "")}</b> ${b.nombre_wa ? "· " + esc(b.nombre_wa) : ""}</p>` : '<p class="muted">Aún no está conectado. La persona dueña del número debe iniciar sesión con su Facebook.</p>'}
+      <div class="fila"><button class="btn rojo" id="waCoex">${b.conectado ? "Volver a conectar" : "Conectar"} (ya usa WhatsApp Business)</button>
+      <button class="btn claro" id="waNuevo">Conectar número nuevo</button></div>
+      <p class="muted">"Ya usa WhatsApp Business": sigue usando su app normal y el asistente contesta por el mismo número (escaneará un código QR). "Número nuevo": un número que no tiene WhatsApp.</p>
+    </div>
+    <div class="card"><h2>Información del negocio</h2>
+      ${adm ? campo("negocio", "Nombre del negocio") + campo("giro", "Giro") : `<p><b>${esc(b.negocio || b.nombre)}</b></p>`}
+      ${campo("conocimiento", "Todo lo que el asistente debe saber (productos, precios, planes, ubicación, preguntas frecuentes…)", "Pega aquí la información. Entre más completa, mejor contesta.", 220)}
+      ${campo("instrucciones", "Cómo debe atender (pasos de venta, qué preguntar, qué no decir)", "Ej.: Primero pregunta para cuántas personas es el plan…", 120)}
+      ${campo("tono", "Tono", "Ej.: Cálido y respetuoso, de usted")}
+      ${campo("horario", "Horario de atención", "Ej.: Lunes a sábado de 9 a 19 h")}
+      ${campo("asesor_wa", "WhatsApp del encargado (recibe los avisos)", "10 dígitos")}
+      <div style="margin-top:12px"><b>Qué puede hacer</b>
+        <label class="fila" style="margin-top:6px"><input type="checkbox" data-h="seguimientos" ${h.seguimientos !== false ? "checked" : ""}> Dar seguimiento y recordatorios</label>
+        <label class="fila"><input type="checkbox" data-h="citas" ${h.citas ? "checked" : ""}> Recibir solicitudes de cita</label>
+        <label class="fila"><input type="checkbox" data-h="pagos" ${h.pagos ? "checked" : ""}> Recibir pagos (datos de pago y comprobantes)</label></div>
+      ${campo("datos_pago", "Datos de pago (los envía tal cual cuando alguien quiere pagar)", "Banco, cuenta o link de pago…", 90)}
+      ${adm ? `<div class="fila" style="margin-top:8px">${campo("contacto_nombre", "Contacto")}${campo("contacto_email", "Correo")}${campo("plan_mxn", "Mensualidad $")}</div>` : ""}
+      <button class="btn rojo" id="gGuardar" style="margin-top:12px">Guardar</button>
+    </div>
+    <div class="card"><h2>Imágenes del catálogo</h2>
+      <p class="muted" style="margin-top:-4px">El asistente las manda dentro del chat cuando ayudan (precios, planes, productos).</p>
+      ${(b.imagenes || []).map((i) => `<div class="item fila"><img src="${esc(i.url)}" style="width:54px;height:54px;object-fit:cover;border-radius:8px">
+        <div style="flex:1"><b>${esc(i.clave)}</b><div class="muted">${esc(i.descripcion || "")}</div></div><button class="btn claro" data-delimg="${esc(i.clave)}">Quitar</button></div>`).join("") || '<p class="muted">Sin imágenes.</p>'}
+      <div class="fila" style="margin-top:10px"><input id="imgClave" placeholder="Nombre corto (ej. planes)" style="flex:1;min-width:120px;border:1px solid var(--linea);border-radius:8px;padding:8px">
+        <input id="imgDesc" placeholder="Qué muestra" style="flex:2;min-width:160px;border:1px solid var(--linea);border-radius:8px;padding:8px"></div>
+      <div class="fila" style="margin-top:8px"><input type="file" id="imgFile" accept="image/jpeg,image/png"><button class="btn" id="imgSubir">Subir imagen</button></div>
+    </div>
+    ${adm ? `<div class="card"><h2>Cobro mensual (Stripe)</h2>
+      <p>Estado: <b>${ESTADO_PAGO[b.estado_pago] || esc(b.estado_pago)}</b>${b.pagado_hasta ? " · pagado hasta " + fecha(b.pagado_hasta) : ""} · ${b.plan_mxn ? pesos(b.plan_mxn) + "/mes" : "sin mensualidad"}</p>
+      <div class="fila"><button class="btn rojo" id="stLink">Generar link de suscripción</button>${b.stripe_customer ? '<button class="btn claro" id="stPortal">Link para cambiar tarjeta / cancelar</button>' : ""}</div>
+      <div id="stOut" style="margin-top:8px"></div>
+      <p class="muted">Mándale el link al cliente. Al pagar, se le cobra solo cada mes. Si un cobro falla, te aviso y a los 3 días se pausa su asistente.</p>
+      <p class="muted">IA este mes: ≈ ${pesos(r.uso.costo_mxn)} (${r.uso.tokens_in.toLocaleString()} / ${r.uso.tokens_out.toLocaleString()} tokens).</p></div>
+    <div class="card"><h2>Acceso del cliente al panel</h2>
+      <p class="muted" style="margin-top:-4px">Solo verá su asistente: chats, citas, pagos, reglas y su configuración.</p>
+      ${acc.accesos.map((x) => `<div class="item fila"><div style="flex:1">${esc(x.nombre)}</div><button class="btn claro" data-delacc="${x.id}">Quitar</button></div>`).join("") || '<p class="muted">Sin accesos.</p>'}
+      <div class="fila" style="margin-top:8px"><input id="accNom" placeholder="Nombre" style="flex:1;border:1px solid var(--linea);border-radius:8px;padding:8px"><button class="btn" id="accCrear">Crear acceso</button></div>
+      <div id="accOut" style="margin-top:8px"></div></div>` : ""}`;
+  $("#waCoex").onclick = () => conectarWA(true);
+  $("#waNuevo").onclick = () => conectarWA(false);
+  $("#gGuardar").onclick = async () => {
+    const datos = { herramientas: {} };
+    document.querySelectorAll("[data-k]").forEach((x) => datos[x.dataset.k] = x.value);
+    document.querySelectorAll("[data-h]").forEach((x) => datos.herramientas[x.dataset.h] = x.checked);
+    if (datos.negocio) datos.nombre = datos.negocio;
+    $("#gGuardar").disabled = true;
+    try { await api2("cliente_guardar", { datos }); aviso("Guardado"); const y = await api2("yo"); bots = y.bots; llenarBots(); gConfig(); } catch (e) { $("#gGuardar").disabled = false; }
+  };
+  $("#imgSubir").onclick = async () => {
+    const f = $("#imgFile").files[0], clave2 = $("#imgClave").value.trim();
+    if (!f || !clave2) return aviso("Elige la imagen y ponle nombre");
+    if (f.size > 4000000) return aviso("La imagen pesa más de 4 MB");
+    const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(",")[1]); rd.readAsDataURL(f); });
+    $("#imgSubir").disabled = true;
+    try { await api2("imagen_subir", { clave: clave2, descripcion: $("#imgDesc").value, base64: b64, mime: f.type }); aviso("Imagen subida"); gConfig(); } catch (e) { $("#imgSubir").disabled = false; }
+  };
+  document.querySelectorAll("[data-delimg]").forEach((x) => x.onclick = async () => { await api2("imagen_borrar", { clave: x.dataset.delimg }); gConfig(); });
+  const mostrarLink = (id, url, txt) => { $(id).innerHTML = `<input readonly value="${esc(url)}" ${inp}><div class="fila" style="margin-top:6px"><button class="btn claro" data-copy>Copiar</button><a class="btn claro" style="text-decoration:none" target="_blank" href="https://wa.me/?text=${encodeURIComponent(txt + " " + url)}">Mandar por WhatsApp</a></div>`;
+    $(id).querySelector("[data-copy]").onclick = () => { navigator.clipboard.writeText(url).then(() => aviso("Copiado")); }; };
+  if ($("#stLink")) $("#stLink").onclick = async () => { const j = await api2("stripe_link"); mostrarLink("#stOut", j.url, "Hola, aquí está el link para activar tu asistente de WhatsApp (pago mensual):"); };
+  if ($("#stPortal")) $("#stPortal").onclick = async () => { const j = await api2("stripe_portal"); mostrarLink("#stOut", j.url, "Aquí puedes actualizar tu tarjeta o administrar tu suscripción:"); };
+  if ($("#accCrear")) $("#accCrear").onclick = async () => {
+    const j = await api2("acceso_crear", { nombre: $("#accNom").value || "Cliente" });
+    mostrarLink("#accOut", "https://emploimx.github.io/panel/", "Tu panel del asistente de WhatsApp. Contraseña: " + j.clave + " —");
+    $("#accOut").insertAdjacentHTML("afterbegin", `<p>Contraseña (solo se muestra una vez): <b style="font-size:18px">${esc(j.clave)}</b></p>`);
+  };
+  document.querySelectorAll("[data-delacc]").forEach((x) => x.onclick = async () => { if (!confirm("¿Quitarle el acceso?")) return; await api2("acceso_borrar", { id: Number(x.dataset.delacc) }); gConfig(); });
+}
+
+const qs = new URLSearchParams(location.search);
+if (qs.get("pago") === "ok") {
+  document.body.insertAdjacentHTML("afterbegin", '<div class="card" style="max-width:420px;margin:10vh auto 0;text-align:center"><h2 style="justify-content:center">✅ ¡Gracias!</h2><p>Tu suscripción quedó activa. Ya puedes cerrar esta página.</p></div>');
+} else if (clave) { $("#login").style.display = "block"; $("#loginErr").textContent = "Conectando…"; entrar(); } else $("#login").style.display = "block";
 </script>
 </body>
 </html>
