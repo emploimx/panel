@@ -267,7 +267,7 @@ async function inicio() {
     const l = rc.calientes || [];
     const hoyMty = new Date(Date.now() - 6 * 3600000).toISOString().slice(0, 10);
     $("#calientes").innerHTML = `<h2>🔥 Prospectos calientes <span class="cnt">${l.length}</span></h2>
-      <p class="muted" style="margin-top:-4px">Recibieron los datos de pago o cotizaron un paquete grande y no han pagado (últimos 4 días). El bot les escribe solo a las 6 p.m.; aquí puedes darles un empujón personal.</p>
+      <p class="muted" style="margin-top:-4px">Recibieron los datos de pago o se mostraron interesados y no han pagado (últimos 4 días). El bot les escribe solo a las 6 p.m.; aquí puedes darles un empujón personal.</p>
       ${l.length ? l.map((c) => `<div class="item fila"><div style="flex:1"><div>${esc(c.name || "Sin nombre")} ${c.rescate_at && new Date(new Date(c.rescate_at).getTime() - 6 * 3600000).toISOString().slice(0, 10) === hoyMty ? '<span class="tag">rescate enviado hoy</span>' : ""}</div>
         <div class="muted">${c.paquete ? esc(c.paquete) + " · " : ""}${c.etapa === "listo_pagar" ? "recibió datos de pago" : esc(etq(c.etapa))} · ${fecha(c.last_message_at)}</div></div>
         <a class="btn claro" style="text-decoration:none" href="https://wa.me/${esc(c.wa_id)}" target="_blank">WhatsApp</a></div>`).join("") : '<p class="muted">Ninguno por ahora.</p>'}`;
@@ -446,7 +446,7 @@ async function ajustes() {
   const ST = { APPROVED: "✅ Aprobada", PENDING: "⏳ En revisión", REJECTED: "❌ Rechazada" };
   $("#main").innerHTML = `
     <div class="card"><h2>🔥 Rescate diario</h2>
-      <p class="muted" style="margin-top:-4px">A esta hora el bot le escribe un mensaje personalizado a quienes recibieron los datos de pago o cotizaron un paquete grande y no pagaron, y te manda la lista a tu WhatsApp. Gratis si el cliente escribió en las últimas 24 h; si no, con plantilla (~$0.73).</p>
+      <p class="muted" style="margin-top:-4px">A esta hora el bot le escribe un mensaje personalizado a quienes recibieron los datos de pago o se mostraron interesados y no siguieron, y te manda la lista a tu WhatsApp. Gratis si el cliente escribió en las últimas 24 h; si no, con plantilla (~$0.73).</p>
       <div class="fila"><label class="fila"><input type="checkbox" id="resAct" ${cf.rescate_activo !== "no" ? "checked" : ""}> Activado</label>
         <select id="resHora" class="et">${[12, 13, 14, 15, 16, 17, 18, 19, 20].map((h) => `<option value="${h}" ${String(cf.rescate_hora) === String(h) ? "selected" : ""}>${h > 12 ? h - 12 : h}:00 ${h >= 12 ? "p.m." : "a.m."}</option>`).join("")}</select>
         <button class="btn rojo" id="resGuardar">Guardar</button></div>
