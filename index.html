@@ -219,6 +219,7 @@ async function inicio() {
       <span class="muted">${b.activo ? "Encendido: está contestando" : "Apagado: no contesta (los mensajes se guardan)"}</span></div>
       <button class="tog ${b.activo ? "on" : ""}" id="tog" aria-label="Encender o apagar bot"></button>
     </div>
+    <div class="card" id="calientes"><h2>🔥 Prospectos calientes</h2><p class="muted">Cargando…</p></div>
     <div class="card"><h2>Pagos por validar <span class="cnt">${ped.length}</span></h2>
       <button class="btn claro" id="abrirManual" style="margin-bottom:10px">+ Registrar pago a mano</button>
       <div id="formManual" style="display:none;border:1px solid var(--linea);border-radius:10px;padding:10px;margin-bottom:12px">
@@ -256,7 +257,6 @@ async function inicio() {
         <div style="flex:1"><div>${esc(c.name || "Sin nombre")}</div><div class="muted"><a href="https://wa.me/${esc(c.wa_id)}" target="_blank">${tel(c.wa_id)}</a> · desde ${fecha(c.paused_at)}</div></div>
         <button class="btn" data-react="${esc(c.wa_id)}">Reactivar bot</button></div>`).join("") : '<p class="muted">Ninguno.</p>'}
     </div>
-    <div class="card" id="calientes"><h2>🔥 Prospectos calientes</h2><p class="muted">Cargando…</p></div>
     <div class="card"><h2>Recordatorios agendados <span class="cnt">${rec.length}</span></h2>
       ${rec.length ? rec.map((c) => `<div class="item">
         <div>${fecha(c.recordatorio_at)} · <strong>${esc(c.recordatorio_motivo)}</strong></div>
